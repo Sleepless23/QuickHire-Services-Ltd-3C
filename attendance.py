@@ -6,7 +6,7 @@ import os
 ATT_FILE = 'db/attendance.json'  #updated to db folder
 EMP_FILE = 'db/employees.json'   #reference for employees
 
-#sign in
+#Sign in
 def sign_in(employee_id=None):
     if employee_id is None:
         print("\n--- Sign In --- (0 to go back)")
@@ -19,7 +19,7 @@ def sign_in(employee_id=None):
     save_json(ATT_FILE, records)
     print(f"Employee {employee_id} signed in at {timestamp}")
 
-#sign out
+#Sign out
 def sign_out(employee_id=None):
     if employee_id is None:
         print("\n--- Sign Out --- (0 to go back)")
@@ -32,7 +32,7 @@ def sign_out(employee_id=None):
     save_json(ATT_FILE, records)
     print(f"Employee {employee_id} signed out at {timestamp}")
 
-#view attendance logs
+#View attendance logs
 def view_attendance(wait=True):
     records = load_json(ATT_FILE)
     if not records:
@@ -44,7 +44,7 @@ def view_attendance(wait=True):
     if wait:
         input("Press Enter to go back...")
 
-#hr: add attendance record
+#Hr: add attendance record
 def hr_add_record():
     print("\n--- HR Add Attendance Record ---")
     pin = input_str("Enter HR PIN (0 to go back): ")
@@ -75,7 +75,7 @@ def hr_add_record():
     save_json(ATT_FILE, records)
     print("Attendance record added by HR.")
 
-#hr: edit attendance record
+#Hr: edit attendance record
 def hr_edit_record():
     print("\n--- HR Edit Attendance Record ---")
     pin = input_str("Enter HR PIN (0 to go back): ")
@@ -111,7 +111,7 @@ def hr_edit_record():
     save_json(ATT_FILE, records)
     print("Record updated by HR.")
 
-#hr: delete attendance record
+#Hr: delete attendance record
 def hr_delete_record():
     print("\n--- HR Delete Attendance Record ---")
     pin = input_str("Enter HR PIN (0 to go back): ")
@@ -132,7 +132,7 @@ def hr_delete_record():
         save_json(ATT_FILE, newlist)
         print("Record deleted by HR.")
 
-#calculate hours for a specific employee on a date
+#Calculate hours for a specific employee on a date
 def get_hours_for_date(employee_id, date_str):
     records = load_json(ATT_FILE)
     day_recs = [r for r in records if r['employee_id'] == employee_id and r['time'].startswith(date_str)]
@@ -154,7 +154,7 @@ def get_hours_for_date(employee_id, date_str):
             in_time = None
     return round(hours, 2)
 
-#get list of dates employee has records in a month
+#Get list of dates employee has records in a month
 def _get_dates_in_month(employee_id, month, year):
     records = load_json(ATT_FILE)
     dates = set()
@@ -169,7 +169,7 @@ def _get_dates_in_month(employee_id, month, year):
             dates.add(dt.strftime("%Y-%m-%d"))
     return sorted(list(dates))
 
-#get total regular + overtime hours for a month 
+#Get total regular + overtime hours for a month 
 def get_month_hours(employee_id, month, year):
     dates = _get_dates_in_month(employee_id, month, year)
     total_regular = 0.0
@@ -182,7 +182,7 @@ def get_month_hours(employee_id, month, year):
         total_overtime += ot
     return round(total_regular, 2), round(total_overtime, 2)
 
-#export monthly attendance history for a specific employee to csv
+#Export monthly attendance history for a specific employee to csv
 def export_attendance_history(employee_id):
     records = [r for r in load_json(ATT_FILE) if r['employee_id'] == employee_id]
     if not records:
@@ -196,7 +196,7 @@ def export_attendance_history(employee_id):
             writer.writerow(r)
     print(f"Attendance history exported to {path}")
 
-#export overtime report for a given month/year
+#Export overtime report for a given month/year
 def export_overtime_report(month, year):
     employees = load_json(EMP_FILE)
     path = os.path.join('exports', f"overtime_report_{month}_{year}.csv")
@@ -208,7 +208,7 @@ def export_overtime_report(month, year):
             writer.writerow([emp['id'], emp['name'], reg, ot])
     print(f"Overtime report exported to {path}")
 
-#export daily attendance summary for a given date
+#Export daily attendance summary for a given date
 def export_daily_summary(date_str):
     records = load_json(ATT_FILE)
     employees = load_json(EMP_FILE)
