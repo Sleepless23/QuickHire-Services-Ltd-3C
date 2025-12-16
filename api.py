@@ -1,206 +1,175 @@
-import json
-import csv
-from datetime import datetime, date
+from flask import Flask, jsonify, request
+from utils import load_json, save_json, current_time, HR_PIN
+from attendance import get_month_hours, export_attendance_history, export_overtime_report, export_daily_summary
+from payroll import export_payroll_summary_csv
+from employees import view_employees
+from payroll import generate_payroll_for_month
+import os
 
-# Global data structures
-employees = {}  # {id: {'name': str, 'role': str, 'department': str, 'hourly_rate': float, 'contact': str}}
-attendance = {}  # {emp_id: {date_str: {'in': time_str, 'out': time_str}}}
+app = Flask(__name__)
 
-# File paths
-EMPLOYEES_FILE = 'employees.json'
-ATTENDANCE_FILE = 'attendance.json'
 
-def load_data():
-    global employees, attendance
+#employees list
+@app.route('/employees', methods=['GET'])
+def api_employees():
+    data = load_json('db/employees.json')
+    return jsonify(data)
+
+#attendance: sign in
+@app.route('/attendance/signin', methods=['POST'])
+def api_signin():
+    body = request.get_json() or {}
+    emp_id = body.get('employee_id')
+    if not isinstance(emp_id, int):
+        return jsonify({"error":"employee_id must be int"}), 400
+    records = load_json('db/attendance.json')
+    rec_id = 1 if not records else max(r['id'] for r in records) + 1
+    records.append({"id": rec_id, "employee_id": emp_id, "type": "in", "time": current_time(), "corrected_by": None})
+    save_json('db/attendance.json', records)
+    return jsonify({"message":"Signed in", "record_id": rec_id})
+
+#attendance: sign out
+@app.route('/attendance/signout', methods=['POST'])
+def api_signout():
+    body = request.get_json() or {}
+    emp_id = body.get('employee_id')
+    if not isinstance(emp_id, int):
+        return jsonify({"error":"employee_id must be int"}), 400
+    records = load_json('db/attendance.json')
+    rec_id = 1 if not records else max(r['id'] for r in records) + 1
+    records.append({"id": rec_id, "employee_id": emp_id, "type": "out", "time": current_time(), "corrected_by": None})
+    save_json('db/attendance.json', records)
+    return jsonify({"message":"Signed out", "record_id": rec_id})
+
+
+#hr add attendance via api
+@app.route('/attendance/hr/add', methods=['POST'])
+def api_hr_add():
+    body = request.get_json() or {}
+    hr_pin = body.get('hr_pin')
+    if hr_pin != HR_PIN:
+        return jsonify({"error":"Invalid HR PIN"}), 403
     try:
-        with open(EMPLOYEES_FILE, 'r') as f:
-            employees = json.load(f)
-    except FileNotFoundError:
-        employees = {}
+        emp_id = int(body.get('employee_id'))
+    except Exception:
+        return jsonify({"error":"employee_id required and must be int"}), 400
+    ttype = body.get('type')
+    if ttype not in ['in','out']:
+        return jsonify({"error":"type must be 'in' or 'out'"}), 400
+    timestr = body.get('time', 'now')
+    if timestr == 'now':
+        from utils import current_time as nowf
+        timestr = nowf()
+    records = load_json('db/attendance.json')
+    rec_id = 1 if not records else max(r['id'] for r in records) + 1
+    records.append({"id": rec_id, "employee_id": emp_id, "type": ttype, "time": timestr, "corrected_by": "HR"})
+    save_json('db/attendance.json', records)
+    return jsonify({"message":"HR record added", "record_id": rec_id})
+
+#payroll generation via API
+@app.route('/payroll/generate', methods=['POST'])
+def api_generate_payroll():
+    body = request.get_json() or {}
     try:
-        with open(ATTENDANCE_FILE, 'r') as f:
-            attendance = json.load(f)
-    except FileNotFoundError:
-        attendance = {}
+        month = int(body.get('month'))
+        year = int(body.get('year'))
+    except Exception:
+        return jsonify({"error":"month and year required as integers"}), 400
 
-def save_data():
-    with open(EMPLOYEES_FILE, 'w') as f:
-        json.dump(employees, f, indent=4)
-    with open(ATTENDANCE_FILE, 'w') as f:
-        json.dump(attendance, f, indent=4)
+    from payroll import OT_MULTIPLIER
+    employees = load_json('db/employees.json')
+    payroll_data = []
+    for emp in employees:
+        reg, ot = get_month_hours(emp['id'], month, year)
+        reg_pay = round(reg * emp['hourly_rate'], 2)
+        ot_pay = round(ot * emp['hourly_rate'] * OT_MULTIPLIER, 2)
+        allowance = float(emp.get('allowance', 0))
+        deduction = float(emp.get('deduction', 0))
+        gross = round(reg_pay + ot_pay + allowance, 2)
+        net = round(gross - deduction, 2)
+        payroll_data.append({
+            "employee_id": emp['id'],
+            "name": emp['name'],
+            "month": month,
+            "year": year,
+            "regular_hours": reg,
+            "overtime_hours": ot,
+            "regular_pay": reg_pay,
+            "overtime_pay": ot_pay,
+            "allowance": allowance,
+            "deduction": deduction,
+            "gross_pay": gross,
+            "net_pay": net
+        })
+    save_json('db/payroll.json', payroll_data)
+    export_payroll_summary_csv(month, year, payroll_data)
+    return jsonify({"message":"Payroll generated and CSV exported", "count": len(payroll_data)})
 
-def add_employee():
-    emp_id = input("Enter employee ID: ")
-    if emp_id in employees:
-        print("Employee ID already exists.")
-        return
-    name = input("Enter full name: ")
-    role = input("Enter role: ")
-    department = input("Enter department: ")
-    hourly_rate = float(input("Enter hourly rate: "))
-    contact = input("Enter contact details: ")
-    employees[emp_id] = {
-        'name': name,
-        'role': role,
-        'department': department,
-        'hourly_rate': hourly_rate,
-        'contact': contact
-    }
-    print("Employee added successfully.")
+#reports/exports
+@app.route('/reports/attendance/<int:emp_id>', methods=['GET'])
+def api_export_attendance_history(emp_id):
+    export_attendance_history(emp_id)
+    return jsonify({"message": f"Attendance history exported for employee {emp_id} (see exports/)"})
 
-def edit_employee():
-    emp_id = input("Enter employee ID to edit: ")
-    if emp_id not in employees:
-        print("Employee not found.")
-        return
-    print("Current details:", employees[emp_id])
-    name = input("Enter new full name (leave blank to keep): ")
-    if name: employees[emp_id]['name'] = name
-    role = input("Enter new role (leave blank to keep): ")
-    if role: employees[emp_id]['role'] = role
-    department = input("Enter new department (leave blank to keep): ")
-    if department: employees[emp_id]['department'] = department
-    hourly_rate = input("Enter new hourly rate (leave blank to keep): ")
-    if hourly_rate: employees[emp_id]['hourly_rate'] = float(hourly_rate)
-    contact = input("Enter new contact (leave blank to keep): ")
-    if contact: employees[emp_id]['contact'] = contact
-    print("Employee updated successfully.")
+@app.route('/reports/overtime', methods=['POST'])
+def api_export_overtime():
+    body = request.get_json() or {}
+    try:
+        month = int(body.get('month')); year = int(body.get('year'))
+    except Exception:
+        return jsonify({"error":"month and year required"}), 400
+    export_overtime_report(month, year)
+    return jsonify({"message":f"Overtime report exported for {month}/{year}"})
 
-def delete_employee():
-    emp_id = input("Enter employee ID to delete: ")
-    if emp_id in employees:
-        del employees[emp_id]
-        if emp_id in attendance:
-            del attendance[emp_id]
-        print("Employee deleted successfully.")
-    else:
-        print("Employee not found.")
+@app.route('/reports/daily', methods=['POST'])
+def api_export_daily():
+    body = request.get_json() or {}
+    date_str = body.get('date')
+    if not date_str:
+        return jsonify({"error":"date required (YYYY-MM-DD)"}), 400
+    export_daily_summary(date_str)
+    return jsonify({"message":f"Daily summary exported for {date_str}"})
 
-def sign_in():
-    emp_id = input("Enter employee ID: ")
-    if emp_id not in employees:
-        print("Employee not found.")
-        return
-    today = str(date.today())
-    if emp_id not in attendance:
-        attendance[emp_id] = {}
-    if today in attendance[emp_id]:
-        print("Already signed in today.")
-        return
-    now = datetime.now().strftime("%H:%M:%S")
-    attendance[emp_id][today] = {'in': now, 'out': None}
-    print(f"Signed in at {now}.")
+#base routes for clarity
+@app.route('/attendance', methods=['GET'])
+def attendance_home():
+    return jsonify({
+        "message": "Attendance API endpoints",
+        "endpoints": [
+            "/attendance/signin (POST)",
+            "/attendance/signout (POST)",
+            "/attendance/hr/add (POST)"
+        ]
+    })
 
-def sign_out():
-    emp_id = input("Enter employee ID: ")
-    if emp_id not in employees:
-        print("Employee not found.")
-        return
-    today = str(date.today())
-    if emp_id not in attendance or today not in attendance[emp_id] or attendance[emp_id][today]['out']:
-        print("Not signed in today or already signed out.")
-        return
-    now = datetime.now().strftime("%H:%M:%S")
-    attendance[emp_id][today]['out'] = now
-    print(f"Signed out at {now}.")
+@app.route('/payroll', methods=['GET'])
+def payroll_home():
+    return jsonify({
+        "message": "Payroll API endpoints",
+        "endpoints": [
+            "/payroll/generate (POST)"
+        ]
+    })
 
-def calculate_hours(emp_id, date_str):
-    if emp_id not in attendance or date_str not in attendance[emp_id]:
-        return 0
-    entry = attendance[emp_id][date_str]
-    if not entry['out']:
-        return 0
-    in_time = datetime.strptime(entry['in'], "%H:%M:%S")
-    out_time = datetime.strptime(entry['out'], "%H:%M:%S")
-    hours = (out_time - in_time).total_seconds() / 3600
-    return round(hours, 2)
+@app.route('/reports', methods=['GET'])
+def reports_home():
+    return jsonify({
+        "message": "Reports API endpoints",
+        "endpoints": [
+            "/reports/attendance/<emp_id> (GET)",
+            "/reports/overtime (POST)",
+            "/reports/daily (POST)"
+        ]
+    })
 
-def generate_payroll():
-    month = input("Enter month (YYYY-MM): ")
-    payroll = {}
-    for emp_id, emp_data in employees.items():
-        total_hours = 0
-        overtime_hours = 0
-        for date_str in attendance.get(emp_id, {}):
-            if date_str.startswith(month):
-                hours = calculate_hours(emp_id, date_str)
-                total_hours += hours
-                if hours > 8:
-                    overtime_hours += hours - 8
-        regular_hours = total_hours - overtime_hours
-        salary = regular_hours * emp_data['hourly_rate'] + overtime_hours * emp_data['hourly_rate'] * 1.5  # Assuming 1.5x for overtime
-        payroll[emp_id] = {
-            'name': emp_data['name'],
-            'regular_hours': regular_hours,
-            'overtime_hours': overtime_hours,
-            'salary': round(salary, 2)
-        }
-    # Save payroll to CSV
-    with open(f'payroll_{month}.csv', 'w', newline='') as f:
-        writer = csv.writer(f)
-        writer.writerow(['Employee ID', 'Name', 'Regular Hours', 'Overtime Hours', 'Salary'])
-        for emp_id, data in payroll.items():
-            writer.writerow([emp_id, data['name'], data['regular_hours'], data['overtime_hours'], data['salary']])
-    print(f"Payroll generated for {month}. Check payroll_{month}.csv")
+#home
+@app.route('/', methods=['GET'])
+def home():
+    return jsonify({
+        "message":"QuickHire API running. Use /employees, /attendance, /payroll and /reports endpoints."
+    })
 
-def generate_reports():
-    report_type = input("Enter report type (attendance/payroll/overtime): ")
-    if report_type == 'attendance':
-        with open('attendance_report.csv', 'w', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow(['Employee ID', 'Date', 'In Time', 'Out Time', 'Hours'])
-            for emp_id, dates in attendance.items():
-                for date_str, times in dates.items():
-                    hours = calculate_hours(emp_id, date_str)
-                    writer.writerow([emp_id, date_str, times['in'], times.get('out', ''), hours])
-        print("Attendance report generated. Check attendance_report.csv")
-    elif report_type == 'payroll':
-        generate_payroll()  # Reuse
-    elif report_type == 'overtime':
-        with open('overtime_report.csv', 'w', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow(['Employee ID', 'Name', 'Date', 'Overtime Hours'])
-            for emp_id, dates in attendance.items():
-                emp_name = employees[emp_id]['name']
-                for date_str, times in dates.items():
-                    hours = calculate_hours(emp_id, date_str)
-                    if hours > 8:
-                        writer.writerow([emp_id, emp_name, date_str, hours - 8])
-        print("Overtime report generated. Check overtime_report.csv")
-
-def main():
-    load_data()
-    while True:
-        print("\n--- Attendance & Payroll Management System ---")
-        print("1. Add Employee")
-        print("2. Edit Employee")
-        print("3. Delete Employee")
-        print("4. Sign In")
-        print("5. Sign Out")
-        print("6. Generate Payroll")
-        print("7. Generate Reports")
-        print("8. Exit")
-        choice = input("Choose an option: ")
-        if choice == '1':
-            add_employee()
-        elif choice == '2':
-            edit_employee()
-        elif choice == '3':
-            delete_employee()
-        elif choice == '4':
-            sign_in()
-        elif choice == '5':
-            sign_out()
-        elif choice == '6':
-            generate_payroll()
-        elif choice == '7':
-            generate_reports()
-        elif choice == '8':
-            save_data()
-            print("Data saved. Exiting.")
-            break
-        else:
-            print("Invalid choice.")
-
-if _name_ == "_main_":
-    main()
+#run
+if __name__ == "__main__":
+    print("Starting API on http://127.0.0.1:5000")
+    app.run(port=5000)
