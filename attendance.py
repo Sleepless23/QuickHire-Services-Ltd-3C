@@ -75,7 +75,7 @@ def hr_add_record():
     save_json(ATT_FILE, records)
     print("Attendance record added by HR.")
 
-#hr: edit attendance record
+#hr: edit attendance record by id
 def hr_edit_record():
     print("\n--- HR Edit Attendance Record ---")
     pin = input_str("Enter HR PIN (0 to go back): ")
