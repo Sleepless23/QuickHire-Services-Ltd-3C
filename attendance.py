@@ -6,12 +6,21 @@ import os
 ATT_FILE = 'db/attendance.json'  #updated to db folder
 EMP_FILE = 'db/employees.json'   #reference for employees
 
+
+def _employee_exists(employee_id: int) -> bool:
+    """Return True if employee_id exists in employees JSON, else False."""
+    employees = load_json(EMP_FILE)
+    return any(e.get("id") == employee_id for e in employees)
+
 #sign in
 def sign_in(employee_id=None):
     if employee_id is None:
         print("\n--- Sign In --- (0 to go back)")
         employee_id = input_pos_int("Enter Employee ID: ")
         if employee_id == 0: return
+    if not _employee_exists(employee_id):
+        print(f"Employee {employee_id} does not exist. Please check the ID.")
+        return
     records = load_json(ATT_FILE)
     timestamp = current_time()
     rec_id = 1 if not records else max(r['id'] for r in records) + 1
@@ -25,6 +34,9 @@ def sign_out(employee_id=None):
         print("\n--- Sign Out --- (0 to go back)")
         employee_id = input_pos_int("Enter Employee ID: ")
         if employee_id == 0: return
+    if not _employee_exists(employee_id):
+        print(f"Employee {employee_id} does not exist. Please check the ID.")
+        return
     records = load_json(ATT_FILE)
     timestamp = current_time()
     rec_id = 1 if not records else max(r['id'] for r in records) + 1
@@ -53,7 +65,11 @@ def hr_add_record():
         print("Invalid HR PIN.")
         return
     employee_id = input_pos_int("Employee ID: ")
-    if employee_id == 0: return
+    if employee_id == 0:
+        return
+    if not _employee_exists(employee_id):
+        print(f"Employee {employee_id} does not exist. Please check the ID.")
+        return
     ttype = input_str("Type (in/out): ").lower()
     if ttype == "0": return
     if ttype not in ["in", "out"]:
